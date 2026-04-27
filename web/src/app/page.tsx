@@ -336,7 +336,7 @@ export default function Home() {
                     />
                   ) : selectedFile.type === 'videos' ? (
                     <video
-                      src={`API_BASE}/serve/${selectedFile.id}`}
+                      src={`${API_BASE}/serve/${selectedFile.id}`}
                       controls
                       className="max-w-[500px] max-h-[450px] rounded-lg shadow-2xl"
                     />
