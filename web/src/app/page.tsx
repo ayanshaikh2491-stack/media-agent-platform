@@ -1,9 +1,9 @@
 'use client'
 
-import { useState, useEffect, useRef, useCallback } from 'react'
-import { Upload, MessageSquare, Image, Video, Music, X, Send, Trash2, Download, Loader2, FileIcon, Settings, ChevronDown, ZoomIn, ZoomOut } from 'lucide-react'
+import { useState, useEffect, useRef } from 'react'
+import { Upload, MessageSquare, Image, Video, Music, X, Send, Trash2, Download, Loader2, FileIcon, ChevronDown, ZoomIn, ZoomOut, Crop, Maximize2, RotateCw, Palette, Scissors, Wand2 } from 'lucide-react'
 
-const API_BASE = 'http://localhost:5000/api'
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || '/api'
 
 interface MediaFile {
   id: string
@@ -23,6 +23,40 @@ interface ChatMessage {
   resultFile?: MediaFile
 }
 
+// Manual tools configuration
+type EditMode = 'chat' | 'manual'
+
+const manualTools = {
+  images: [
+    { id: 'resize', icon: <Maximize2 className="w-4 h-4" />, label: 'Resize', cmd: 'resize to 800x600' },
+    { id: 'crop', icon: <Crop className="w-4 h-4" />, label: 'Crop', cmd: 'crop center' },
+    { id: 'rotate', icon: <RotateCw className="w-4 h-4" />, label: 'Rotate', cmd: 'rotate 90 degrees' },
+    { id: 'blur', icon: <Palette className="w-4 h-4" />, label: 'Blur', cmd: 'add blur filter' },
+    { id: 'gray', icon: <Image className="w-4 h-4" />, label: 'Grayscale', cmd: 'make it grayscale' },
+  ],
+  videos: [
+    { id: 'trim', icon: <Scissors className="w-4 h-4" />, label: 'Trim 30s', cmd: 'trim first 30 seconds' },
+    { id: 'speed', icon: <Wand2 className="w-4 h-4" />, label: 'Speed 2x', cmd: 'speed up 2x' },
+    { id: 'reverse', icon: <RotateCw className="w-4 h-4" />, label: 'Reverse', cmd: 'reverse the video' },
+    { id: 'gif', icon: <Video className="w-4 h-4" />, label: 'Make GIF', cmd: 'make gif from 0:05-0:10' },
+  ],
+  audio: [
+    { id: 'vol', icon: <Volume2 className="w-4 h-4" />, label: 'Volume+', cmd: 'increase volume 2x' },
+    { id: 'fade', icon: <Music className="w-4 h-4" />, label: 'Fade Out', cmd: 'add fade out' },
+    { id: 'trim', icon: <Scissors className="w-4 h-4" />, label: 'Trim 30s', cmd: 'trim first 30 seconds' },
+  ]
+}
+
+function Volume2({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+      <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+      <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+    </svg>
+  )
+}
+
 export default function Home() {
   const [files, setFiles] = useState<MediaFile[]>([])
   const [selectedFile, setSelectedFile] = useState<MediaFile | null>(null)
@@ -30,7 +64,7 @@ export default function Home() {
     {
       id: 'welcome',
       role: 'assistant',
-      content: "👋 Welcome to MediaEditor! Upload a file and tell me what you want to do. Try: \"resize to 800x600\" or \"convert to mp4\""
+      content: "👋 Welcome! Upload a file and edit via chat or use manual tools below."
     }
   ])
   const [input, setInput] = useState('')
@@ -39,6 +73,7 @@ export default function Home() {
   const [showFiles, setShowFiles] = useState(false)
   const [processing, setProcessing] = useState(false)
   const [previewZoom, setPreviewZoom] = useState(1)
+  const [editMode, setEditMode] = useState<EditMode>('chat')
   const chatEndRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -80,7 +115,7 @@ export default function Home() {
         addMessage('assistant', `❌ Upload failed: ${data.error}`)
       }
     } catch (err) {
-      addMessage('assistant', `❌ Upload failed. Is backend running on port 5000?`)
+      addMessage('assistant', `❌ Upload failed. Is backend running?`)
     }
     setUploading(false)
   }
@@ -108,13 +143,12 @@ export default function Home() {
     }
   }
 
-  const addMessage = (role: 'user' | 'assistant', content: string, processing = false, resultFile?: MediaFile) => {
+  const addMessage = (role: 'user' | 'assistant', content: string, processing = false) => {
     setMessages(prev => [...prev, {
       id: Date.now().toString(),
       role,
       content,
-      processing,
-      resultFile
+      processing
     }])
   }
 
@@ -127,7 +161,6 @@ export default function Home() {
     setProcessing(true)
     addMessage('user', command)
 
-    // Show thinking message
     const thinkingId = (Date.now() + 1).toString()
     setMessages(prev => [...prev, {
       id: thinkingId,
@@ -147,23 +180,11 @@ export default function Home() {
       })
       const data = await res.json()
 
-      // Remove thinking message
       setMessages(prev => prev.filter(m => m.id !== thinkingId))
 
       if (data.success) {
         addMessage('assistant', `✅ ${data.message}`)
         await loadFiles()
-        // Set the processed file as selected
-        const newFile = files.find(f => f.id === data.outputId) || {
-          id: data.outputId,
-          filename: `${data.outputId}.jpg`,
-          originalName: `processed.${selectedFile.type === 'images' ? 'jpg' : selectedFile.type === 'videos' ? 'mp4' : 'mp3'}`,
-          type: selectedFile.type,
-          size: 0,
-          path: data.outputPath,
-          thumbnail: data.thumbnail
-        }
-        setSelectedFile(newFile)
       } else {
         addMessage('assistant', `❌ ${data.message}`)
       }
@@ -177,9 +198,15 @@ export default function Home() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
-    if (input.trim() && !processing) {
+    if (input.trim() && !processing && selectedFile) {
       processCommand(input.trim())
       setInput('')
+    }
+  }
+
+  const handleManualTool = (cmd: string) => {
+    if (selectedFile) {
+      processCommand(cmd)
     }
   }
 
@@ -198,6 +225,11 @@ export default function Home() {
     }
   }
 
+  const getTools = () => {
+    if (!selectedFile) return []
+    return manualTools[selectedFile.type] || []
+  }
+
   return (
     <div className="min-h-screen bg-[#08080A] text-[#F5F5F7] font-sans">
       {/* Noise overlay */}
@@ -206,52 +238,37 @@ export default function Home() {
       }} />
 
       {/* Header */}
-      <header className="fixed top-0 left-0 right-0 h-16 bg-[#111114]/90 backdrop-blur-xl border-b border-[#2A2A32] z-50 flex items-center px-6">
+      <header className="fixed top-0 left-0 right-0 h-14 bg-[#111114]/90 backdrop-blur-xl border-b border-[#2A2A32] z-50 flex items-center px-4">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-[#F5A623] to-[#E8960F] flex items-center justify-center">
-            <svg className="w-5 h-5 text-black" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#F5A623] to-[#E8960F] flex items-center justify-center">
+            <svg className="w-4 h-4 text-black" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
             </svg>
           </div>
-          <span className="text-lg font-semibold tracking-tight">MediaEditor</span>
+          <span className="text-base font-semibold tracking-tight">MediaEditor</span>
         </div>
 
-        <div className="ml-auto flex items-center gap-3">
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            className="flex items-center gap-2 px-4 py-2 bg-[#F5A623] hover:bg-[#FFB940] text-black rounded-lg font-medium text-sm transition-colors"
-          >
-            <Upload className="w-4 h-4" />
-            Upload
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            className="hidden"
-            accept="image/*,video/*,audio/*"
-            onChange={handleFileSelect}
-          />
-
+        <div className="ml-auto flex items-center gap-2">
           <button
             onClick={() => setShowFiles(!showFiles)}
-            className="flex items-center gap-2 px-4 py-2 bg-[#1A1A1F] hover:bg-[#2A2A32] border border-[#2A2A32] rounded-lg text-sm transition-colors"
+            className="flex items-center gap-2 px-3 py-1.5 bg-[#1A1A1F] hover:bg-[#2A2A32] border border-[#2A2A32] rounded-lg text-sm transition-colors"
           >
             <FileIcon className="w-4 h-4" />
-            Files ({files.length})
+            <span className="hidden sm:inline">Files ({files.length})</span>
             <ChevronDown className={`w-4 h-4 transition-transform ${showFiles ? 'rotate-180' : ''}`} />
           </button>
         </div>
       </header>
 
       {/* Files Panel */}
-      <div className={`fixed top-16 left-0 bottom-16 w-72 bg-[#111114] border-r border-[#2A2A32] z-40 transform transition-transform ${showFiles ? 'translate-x-0' : '-translate-x-full'}`}>
-        <div className="p-4 border-b border-[#2A2A32] flex items-center justify-between">
-          <h2 className="font-medium">Files</h2>
+      <div className={`fixed top-14 left-0 bottom-14 w-64 bg-[#111114] border-r border-[#2A2A32] z-40 transform transition-transform ${showFiles ? 'translate-x-0' : '-translate-x-full'}`}>
+        <div className="p-3 border-b border-[#2A2A32] flex items-center justify-between">
+          <h2 className="font-medium text-sm">Files</h2>
           <button onClick={() => setShowFiles(false)} className="p-1 hover:bg-[#2A2A32] rounded">
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="overflow-y-auto h-[calc(100%-57px)]">
+        <div className="overflow-y-auto h-[calc(100%-49px)]">
           {files.length === 0 ? (
             <p className="p-4 text-[#5A5A64] text-sm">No files yet</p>
           ) : (
@@ -260,20 +277,20 @@ export default function Home() {
                 <div
                   key={file.id}
                   onClick={() => setSelectedFile(file)}
-                  className={`flex items-center gap-3 p-3 rounded-lg cursor-pointer transition-colors ${selectedFile?.id === file.id ? 'bg-[#F5A623]/10 border border-[#F5A623]/30' : 'hover:bg-[#1A1A1F]'}`}
+                  className={`flex items-center gap-2 p-2 rounded-lg cursor-pointer transition-colors ${selectedFile?.id === file.id ? 'bg-[#F5A623]/10 border border-[#F5A623]/30' : 'hover:bg-[#1A1A1F]'}`}
                 >
-                  <div className="w-10 h-10 rounded bg-[#1A1A1F] flex items-center justify-center text-[#8A8A94]">
+                  <div className="w-8 h-8 rounded bg-[#1A1A1F] flex items-center justify-center text-[#8A8A94]">
                     {getFileIcon(file.type)}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm truncate">{file.originalName}</p>
-                    <p className="text-xs text-[#5A5A64]">{formatSize(file.size)}</p>
+                    <p className="text-xs truncate">{file.originalName}</p>
+                    <p className="text-[10px] text-[#5A5A64]">{formatSize(file.size)}</p>
                   </div>
                   <button
                     onClick={(e) => { e.stopPropagation(); deleteFile(file) }}
-                    className="p-1.5 hover:bg-[#FF453A]/20 rounded text-[#8A8A94] hover:text-[#FF453A] transition-colors"
+                    className="p-1 hover:bg-[#FF453A]/20 rounded text-[#8A8A94] hover:text-[#FF453A] transition-colors"
                   >
-                    <Trash2 className="w-4 h-4" />
+                    <Trash2 className="w-3 h-3" />
                   </button>
                 </div>
               ))}
@@ -283,20 +300,29 @@ export default function Home() {
       </div>
 
       {/* Main Content */}
-      <div className="pt-16 h-screen flex">
+      <div className="pt-14 h-screen flex">
         {/* Preview Area */}
         <div className="flex-1 flex flex-col">
-          <div className="flex-1 p-6 flex items-center justify-center overflow-hidden">
+          <div className="flex-1 p-4 flex items-center justify-center overflow-hidden">
             {selectedFile ? (
               <div className="relative max-w-full max-h-full">
+                {/* Small upload button overlay */}
+                <button
+                  onClick={() => fileInputRef.current?.click()}
+                  className="absolute top-2 right-2 z-10 p-2 bg-[#111114]/80 hover:bg-[#1A1A1F] rounded-lg border border-[#2A2A32] transition-colors"
+                  title="Upload new file"
+                >
+                  <Upload className="w-4 h-4" />
+                </button>
+
                 {/* Zoom controls */}
-                <div className="absolute -top-12 right-0 flex items-center gap-2 bg-[#1A1A1F] rounded-lg p-1 border border-[#2A2A32]">
-                  <button onClick={() => setPreviewZoom(z => Math.max(0.5, z - 0.25))} className="p-1.5 hover:bg-[#2A2A32] rounded transition-colors">
-                    <ZoomOut className="w-4 h-4" />
+                <div className="absolute -top-10 right-0 flex items-center gap-1 bg-[#1A1A1F] rounded-lg p-1 border border-[#2A2A32]">
+                  <button onClick={() => setPreviewZoom(z => Math.max(0.5, z - 0.25))} className="p-1 hover:bg-[#2A2A32] rounded transition-colors">
+                    <ZoomOut className="w-3 h-3" />
                   </button>
-                  <span className="text-xs text-[#8A8A94] w-12 text-center">{Math.round(previewZoom * 100)}%</span>
-                  <button onClick={() => setPreviewZoom(z => Math.min(3, z + 0.25))} className="p-1.5 hover:bg-[#2A2A32] rounded transition-colors">
-                    <ZoomIn className="w-4 h-4" />
+                  <span className="text-[10px] text-[#8A8A94] w-10 text-center">{Math.round(previewZoom * 100)}%</span>
+                  <button onClick={() => setPreviewZoom(z => Math.min(3, z + 0.25))} className="p-1 hover:bg-[#2A2A32] rounded transition-colors">
+                    <ZoomIn className="w-3 h-3" />
                   </button>
                 </div>
 
@@ -306,50 +332,49 @@ export default function Home() {
                     <img
                       src={`${API_BASE}/serve/${selectedFile.id}`}
                       alt={selectedFile.originalName}
-                      className="max-w-[600px] max-h-[500px] rounded-lg shadow-2xl"
+                      className="max-w-[500px] max-h-[450px] rounded-lg shadow-2xl"
                     />
                   ) : selectedFile.type === 'videos' ? (
                     <video
-                      src={`${API_BASE}/serve/${selectedFile.id}`}
+                      src={`API_BASE}/serve/${selectedFile.id}`}
                       controls
-                      className="max-w-[600px] max-h-[500px] rounded-lg shadow-2xl"
+                      className="max-w-[500px] max-h-[450px] rounded-lg shadow-2xl"
                     />
                   ) : (
-                    <div className="bg-[#1A1A1F] rounded-lg p-8 shadow-2xl w-[400px]">
-                      <div className="flex items-center justify-center w-20 h-20 rounded-full bg-[#F5A623]/20 mb-4 mx-auto">
-                        <Music className="w-10 h-10 text-[#F5A623]" />
+                    <div className="bg-[#1A1A1F] rounded-lg p-6 shadow-2xl w-[300px]">
+                      <div className="flex items-center justify-center w-16 h-16 rounded-full bg-[#F5A623]/20 mb-3 mx-auto">
+                        <Music className="w-8 h-8 text-[#F5A623]" />
                       </div>
                       <audio
                         src={`${API_BASE}/serve/${selectedFile.id}`}
                         controls
-                        className="w-full mt-4"
+                        className="w-full mt-3"
                       />
                     </div>
                   )}
                 </div>
               </div>
             ) : (
-              /* Drop Zone */
+              /* Drop Zone - Small upload button style */
               <div
                 onDrop={handleDrop}
                 onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
                 onDragLeave={() => setDragging(false)}
                 onClick={() => fileInputRef.current?.click()}
-                className={`w-full max-w-lg aspect-video border-2 border-dashed rounded-2xl flex flex-col items-center justify-center cursor-pointer transition-all ${dragging ? 'border-[#F5A623] bg-[#F5A623]/5' : 'border-[#2A2A32] hover:border-[#3A3A42]'}`}
+                className={`w-full max-w-md aspect-video border-2 border-dashed rounded-xl flex flex-col items-center justify-center cursor-pointer transition-all ${dragging ? 'border-[#F5A623] bg-[#F5A623]/5' : 'border-[#2A2A32] hover:border-[#3A3A42]'}`}
               >
                 {uploading ? (
                   <>
-                    <Loader2 className="w-12 h-12 text-[#F5A623] animate-spin mb-4" />
-                    <p className="text-[#8A8A94]">Uploading...</p>
+                    <Loader2 className="w-10 h-10 text-[#F5A623] animate-spin mb-3" />
+                    <p className="text-[#8A8A94] text-sm">Uploading...</p>
                   </>
                 ) : (
                   <>
-                    <div className="w-16 h-16 rounded-full bg-[#1A1A1F] flex items-center justify-center mb-4">
-                      <Upload className="w-8 h-8 text-[#5A5A64]" />
+                    <div className="w-12 h-12 rounded-full bg-[#1A1A1F] flex items-center justify-center mb-3">
+                      <Upload className="w-6 h-6 text-[#5A5A64]" />
                     </div>
-                    <p className="text-lg font-medium mb-2">Drop your file here</p>
-                    <p className="text-[#5A5A64] text-sm">or click to browse</p>
-                    <p className="text-[#3A3A42] text-xs mt-4">Images, Videos, Audio</p>
+                    <p className="text-base font-medium mb-1">Drop file or click to upload</p>
+                    <p className="text-[#5A5A64] text-xs">Images, Videos, Audio</p>
                   </>
                 )}
               </div>
@@ -358,26 +383,26 @@ export default function Home() {
 
           {/* File Info Bar */}
           {selectedFile && (
-            <div className="h-14 px-6 border-t border-[#2A2A32] bg-[#111114] flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded bg-[#1A1A1F] flex items-center justify-center text-[#F5A623]">
+            <div className="h-12 px-4 border-t border-[#2A2A32] bg-[#111114] flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="w-6 h-6 rounded bg-[#1A1A1F] flex items-center justify-center text-[#F5A623]">
                   {getFileIcon(selectedFile.type)}
                 </div>
                 <div>
-                  <p className="text-sm font-medium">{selectedFile.originalName}</p>
-                  <p className="text-xs text-[#5A5A64]">{formatSize(selectedFile.size)}</p>
+                  <p className="text-xs font-medium truncate max-w-[200px]">{selectedFile.originalName}</p>
+                  <p className="text-[10px] text-[#5A5A64]">{formatSize(selectedFile.size)}</p>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1">
                 <a
                   href={`${API_BASE}/download/${selectedFile.id}`}
-                  className="p-2 hover:bg-[#1A1A1F] rounded-lg transition-colors"
+                  className="p-1.5 hover:bg-[#1A1A1F] rounded-lg transition-colors"
                 >
                   <Download className="w-4 h-4" />
                 </a>
                 <button
                   onClick={() => setSelectedFile(null)}
-                  className="p-2 hover:bg-[#1A1A1F] rounded-lg transition-colors"
+                  className="p-1.5 hover:bg-[#1A1A1F] rounded-lg transition-colors"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -387,69 +412,118 @@ export default function Home() {
         </div>
 
         {/* Chat Panel */}
-        <div className="w-96 border-l border-[#2A2A32] flex flex-col bg-[#111114]">
-          <div className="p-4 border-b border-[#2A2A32]">
-            <h2 className="font-medium flex items-center gap-2">
+        <div className="w-80 md:w-96 border-l border-[#2A2A32] flex flex-col bg-[#111114]">
+          <div className="p-3 border-b border-[#2A2A32]">
+            <div className="flex items-center gap-2">
               <MessageSquare className="w-4 h-4 text-[#F5A623]" />
-              Chat
-            </h2>
+              <h2 className="font-medium text-sm">Editor</h2>
+              <div className="ml-auto flex bg-[#1A1A1F] rounded-lg p-0.5">
+                <button
+                  onClick={() => setEditMode('chat')}
+                  className={`px-2 py-1 text-xs rounded-md transition-colors ${editMode === 'chat' ? 'bg-[#F5A623] text-black' : 'text-[#8A8A94] hover:text-white'}`}
+                >
+                  Chat
+                </button>
+                <button
+                  onClick={() => setEditMode('manual')}
+                  className={`px-2 py-1 text-xs rounded-md transition-colors ${editMode === 'manual' ? 'bg-[#F5A623] text-black' : 'text-[#8A8A94] hover:text-white'}`}
+                >
+                  Tools
+                </button>
+              </div>
+            </div>
           </div>
 
-          {/* Messages */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
-            {messages.map(msg => (
-              <div
-                key={msg.id}
-                className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
-              >
-                <div
-                  className={`max-w-[85%] rounded-2xl px-4 py-3 ${
-                    msg.role === 'user'
-                      ? 'bg-[#F5A623] text-black rounded-br-md'
-                      : msg.processing
-                        ? 'bg-[#1A1A1F] border border-[#2A2A32]'
-                        : 'bg-[#1A1A1F] border border-[#2A2A32] rounded-bl-md'
-                  }`}
-                >
-                  {msg.processing ? (
-                    <div className="flex items-center gap-2">
-                      <Loader2 className="w-4 h-4 animate-spin text-[#F5A623]" />
-                      <span className="text-[#8A8A94]">{msg.content}</span>
+          {/* Messages or Manual Tools */}
+          <div className="flex-1 overflow-y-auto p-3">
+            {editMode === 'chat' ? (
+              <div className="space-y-3">
+                {messages.map(msg => (
+                  <div
+                    key={msg.id}
+                    className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                  >
+                    <div
+                      className={`max-w-[85%] rounded-xl px-3 py-2 text-xs ${
+                        msg.role === 'user'
+                          ? 'bg-[#F5A623] text-black rounded-br-sm'
+                          : msg.processing
+                          ? 'bg-[#1A1A1F] border border-[#2A2A32]'
+                          : 'bg-[#1A1A1F] border border-[#2A2A32] rounded-bl-sm'
+                      }`}
+                    >
+                      {msg.processing ? (
+                        <div className="flex items-center gap-2">
+                          <Loader2 className="w-3 h-3 animate-spin text-[#F5A623]" />
+                          <span className="text-[#8A8A94]">{msg.content}</span>
+                        </div>
+                      ) : (
+                        <p className="whitespace-pre-wrap">{msg.content}</p>
+                      )}
                     </div>
-                  ) : (
-                    <p className="text-sm whitespace-pre-wrap">{msg.content}</p>
-                  )}
-                </div>
+                  </div>
+                ))}
+                <div ref={chatEndRef} />
               </div>
-            ))}
-            <div ref={chatEndRef} />
+            ) : (
+              /* Manual Tools */
+              <div className="space-y-3">
+                {!selectedFile ? (
+                  <p className="text-[#5A5A64] text-xs text-center py-8">Upload a file to use tools</p>
+                ) : (
+                  <>
+                    <p className="text-[#8A8A94] text-xs mb-2">Click to apply:</p>
+                    <div className="grid grid-cols-2 gap-2">
+                      {getTools().map(tool => (
+                        <button
+                          key={tool.id}
+                          onClick={() => handleManualTool(tool.cmd)}
+                          disabled={processing}
+                          className="flex items-center gap-2 px-3 py-2 bg-[#1A1A1F] hover:bg-[#2A2A32] border border-[#2A2A32] rounded-lg text-xs transition-colors disabled:opacity-50"
+                        >
+                          {tool.icon}
+                          {tool.label}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-[#5A5A64] text-[10px] mt-3 text-center">Or switch to Chat mode for custom commands</p>
+                  </>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Input */}
-          <form onSubmit={handleSubmit} className="p-4 border-t border-[#2A2A32]">
+          <form onSubmit={handleSubmit} className="p-3 border-t border-[#2A2A32]">
             <div className="flex gap-2">
               <input
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Try: resize to 800x600"
+                placeholder="Type edit command..."
                 disabled={processing || !selectedFile}
-                className="flex-1 bg-[#1A1A1F] border border-[#2A2A32] rounded-xl px-4 py-3 text-sm placeholder:text-[#5A5A64] focus:outline-none focus:border-[#F5A623] disabled:opacity-50"
+                className="flex-1 bg-[#1A1A1F] border border-[#2A2A32] rounded-lg px-3 py-2 text-xs placeholder:text-[#5A5A64] focus:outline-none focus:border-[#F5A623] disabled:opacity-50"
               />
               <button
                 type="submit"
                 disabled={processing || !input.trim() || !selectedFile}
-                className="p-3 bg-[#F5A623] hover:bg-[#FFB940] disabled:bg-[#2A2A32] disabled:text-[#5A5A64] rounded-xl transition-colors"
+                className="p-2 bg-[#F5A623] hover:bg-[#FFB940] disabled:bg-[#2A2A32] disabled:text-[#5A5A64] rounded-lg transition-colors"
               >
-                <Send className="w-5 h-5" />
+                <Send className="w-4 h-4" />
               </button>
             </div>
-            {!selectedFile && (
-              <p className="text-xs text-[#5A5A64] mt-2">Upload a file first to start editing</p>
-            )}
           </form>
         </div>
       </div>
+
+      {/* Hidden file input */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        className="hidden"
+        accept="image/*,video/*,audio/*"
+        onChange={handleFileSelect}
+      />
     </div>
   )
 }
