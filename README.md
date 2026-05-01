@@ -37,6 +37,10 @@ cp .env.example .env.local
 npm run dev
 ```
 
+## Live Deployment
+
+**Frontend:** https://web-qitl3p5ye-ayanshaikh2491-stacks-projects.vercel.app
+
 ## Architecture
 
 ```

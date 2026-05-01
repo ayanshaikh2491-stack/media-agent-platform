@@ -40,3 +40,21 @@ yarn-error.log*
 backend/server.log
 backend/__pycache__/
 backend/*.pyc
+# Backend env
+backend/.env
+
+# Web env (local only - contains secrets)
+web/.env.local
+web/.env.production
+
+# Media uploads (don't commit user files)
+uploads/
+processed/
+backend/uploads/
+backend/processed/
+
+# Environment files with secrets
+.env
+.env.local
+.env.production
+*.env

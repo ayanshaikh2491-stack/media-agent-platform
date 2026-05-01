@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: media-editor-backend
+    runtime: python
+    region: oregon
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn server:app --bind 0.0.0.0:$PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: FLASK_ENV
+        value: production
+      - key: ALLOWED_ORIGIN
+        value: "https://media-agent-platform.vercel.app"
+    autoDeploy: true
+    repository: https://github.com/ayanshaikh2491-stack/media-agent-platform

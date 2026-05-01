@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import '@/styles/globals.css'
 
 export const metadata: Metadata = {
-  title: 'MediaEditor - Chat Your Media to Life',
+  title: 'MediaEditor - Cinematic Media Studio',
   description: 'AI-powered media editing via natural language',
 }
 
@@ -13,7 +13,17 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        {/* Atmospheric effects - Film grain & vignette */}
+        <div className="film-grain" />
+        <div className="vignette" />
+
+        {/* Ambient glow effects */}
+        <div className="ambient-glow" style={{ top: '10%', left: '20%', opacity: 0.2 }} />
+        <div className="ambient-glow" style={{ bottom: '20%', right: '15%', opacity: 0.15 }} />
+
+        {children}
+      </body>
     </html>
   )
 }

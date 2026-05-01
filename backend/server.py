@@ -1,19 +1,40 @@
 """
 MediaEditor Backend - Flask Server
-Real media processing via FFmpeg/Pillow
+Real media processing via FFmpeg/Pillow + Cloudinary storage
 """
 
 import os
+from dotenv import load_dotenv
+
+# Load .env file
+load_dotenv()
+
 import uuid
 import subprocess
 import re
+import cloudinary
+import cloudinary.uploader
 from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
 from werkzeug.utils import secure_filename
 from PIL import Image, ImageFilter, ImageEnhance
 
+# Cloudinary config
+cloudinary.config(
+    cloud_name=os.environ.get('CLOUDINARY_CLOUD_NAME', 'dyi1autyi'),
+    api_key=os.environ.get('CLOUDINARY_API_KEY', '731757367156467'),
+    api_secret=os.environ.get('CLOUDINARY_API_SECRET', ''),
+    secure=True
+)
+
 app = Flask(__name__)
-CORS(app)
+CORS(app, resources={
+    r"/*": {
+        "origins": os.environ.get("ALLOWED_ORIGIN", "*"),
+        "methods": ["GET", "POST", "DELETE", "OPTIONS"],
+        "allow_headers": ["Content-Type", "Authorization"]
+    }
+})
 
 # Configuration
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -112,14 +133,16 @@ def upload_file():
 
 @app.route('/api/files', methods=['GET'])
 def list_files():
-    """List all uploaded files"""
+    """List all uploaded files (both local and Cloudinary)"""
     files = []
+    import json
+
     for file_type in ['images', 'videos', 'audio']:
         type_folder = os.path.join(UPLOAD_FOLDER, file_type)
         if not os.path.exists(type_folder):
             continue
         for filename in os.listdir(type_folder):
-            if filename.endswith('_thumb.png'):
+            if filename.endswith('_thumb.png') or filename.endswith('.cloudinary'):
                 continue
             filepath = os.path.join(type_folder, filename)
             file_id = filename.rsplit('.', 1)[0]
@@ -129,9 +152,62 @@ def list_files():
                 'type': file_type,
                 'size': os.path.getsize(filepath),
                 'path': f"/api/files/{file_id}",
-                'thumbnail': f"/api/thumbnail/{file_id}"
+                'thumbnail': f"/api/thumbnail/{file_id}",
+                'isLocal': True
             })
+
+        # Also include Cloudinary files
+        marker_file = os.path.join(type_folder, f"{file_type}.cloudinary.index")
+        if os.path.exists(marker_file):
+            try:
+                with open(marker_file, 'r') as f:
+                    cloudinary_files = json.load(f)
+                    files.extend(cloudinary_files)
+            except:
+                pass
+
     return jsonify({'files': files})
+
+@app.route('/api/files', methods=['POST'])
+def add_cloudinary_file():
+    """Add a file from Cloudinary to the local tracking"""
+    data = request.json
+    if not data:
+        return jsonify({'error': 'No data provided'}), 400
+
+    # Store in local index file per type
+    file_type = data.get('type', 'images')
+    index_path = os.path.join(UPLOAD_FOLDER, file_type, f"{file_type}.cloudinary.index")
+    import json
+
+    # Load existing index or create new
+    cloudinary_files = []
+    if os.path.exists(index_path):
+        try:
+            with open(index_path, 'r') as f:
+                cloudinary_files = json.load(f)
+        except:
+            cloudinary_files = []
+
+    # Add new file
+    file_entry = {
+        'id': data.get('id'),
+        'publicId': data.get('publicId'),
+        'url': data.get('url'),
+        'originalName': data.get('originalName'),
+        'filename': data.get('filename'),
+        'type': file_type,
+        'size': data.get('size', 0),
+        'resourceType': data.get('resourceType', 'image'),
+        'isCloudinary': True
+    }
+    cloudinary_files.append(file_entry)
+
+    # Save index
+    with open(index_path, 'w') as f:
+        json.dump(cloudinary_files, f)
+
+    return jsonify({'success': True, 'file': file_entry})
 
 @app.route('/api/files/<file_id>', methods=['GET'])
 def get_file(file_id):
